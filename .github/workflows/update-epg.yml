@@ -1,0 +1,66 @@
+name: Update Televizio EPG
+
+on:
+  schedule:
+    - cron: '0 3 * * *' # Každý den ve 03:00 UTC
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'Days ahead to grab'
+        required: false
+        default: '3'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout this repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Clone iptv-org/epg
+        run: git clone --depth 1 https://github.com/iptv-org/epg.git epg
+
+      - name: Install iptv-org/epg dependencies
+        working-directory: epg
+        run: npm ci
+
+      - name: Match active M3U channels across all site XMLs
+        env:
+          M3U_URLS: ${{ secrets.M3U_URLS }}
+          PREFERRED_LANGS: 'cs,sk,en'
+        run: node scripts/match-channels.mjs ./epg/sites ./epg/custom.channels.xml
+
+      - name: Grab EPG using iptv-org/epg configs
+        working-directory: epg
+        env:
+          DAYS: ${{ github.event.inputs.days || '3' }}
+        run: |
+          npm run grab --- --channels=custom.channels.xml --output=guide.xml --days="$DAYS" --maxConnections=4 --delay=500
+
+      - name: Compress and prepare GitHub Pages output
+        run: |
+          mkdir -p public
+          gzip -9 -c epg/guide.xml > public/guide.xml.gz
+          cp epg/custom.channels.xml public/channels.xml
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
