@@ -2,11 +2,11 @@ name: Update Televizio EPG
 
 on:
   schedule:
-    - cron: '0 3 * * *' # Každý den ve 03:00 UTC
+    - cron: '0 3 * * *' # Každý den v 03:00 UTC
   workflow_dispatch:
     inputs:
       days:
-        description: 'Days ahead to grab'
+        description: 'Days ahead to grab (1-7)'
         required: false
         default: '3'
 
@@ -15,9 +15,14 @@ permissions:
   pages: write
   id-token: write
 
+concurrency:
+  group: 'pages'
+  cancel-in-progress: false
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -28,7 +33,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Clone iptv-org/epg
         run: git clone --depth 1 https://github.com/iptv-org/epg.git epg
@@ -40,15 +45,30 @@ jobs:
       - name: Match active M3U channels across all site XMLs
         env:
           M3U_URLS: ${{ secrets.M3U_URLS }}
-          PREFERRED_LANGS: 'cs,sk,en'
+          CHANNEL_LANGS: 'cs,en,ru,sk'
+          EPG_LANGS: 'cs,en,ru'
+          ALLOW_SK_EPG_FALLBACK: 'false'
+          PREFERRED_SITES: ''
+          EXCLUDE_SITES: ''
+          MAX_CHANNELS: '500'
         run: node scripts/match-channels.mjs ./epg/sites ./epg/custom.channels.xml
 
-      - name: Grab EPG using iptv-org/epg configs
+      - name: Grab EPG using iptv-org/epg
         working-directory: epg
         env:
           DAYS: ${{ github.event.inputs.days || '3' }}
         run: |
           npm run grab --- --channels=custom.channels.xml --output=guide.xml --days="$DAYS" --maxConnections=4 --delay=500
+
+      - name: Verify non-empty EPG output
+        run: |
+          test -s epg/guide.xml
+          PROG_COUNT=$(grep -c '<programme ' epg/guide.xml || true)
+          echo "Total programmes grabbed: $PROG_COUNT"
+          if [ "$PROG_COUNT" -eq 0 ]; then
+            echo "ERROR: Grabbed 0 programmes. Aborting deploy to preserve previous guide."
+            exit 1
+          fi
 
       - name: Compress and prepare GitHub Pages output
         run: |
