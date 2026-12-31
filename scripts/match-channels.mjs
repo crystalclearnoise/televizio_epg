@@ -71,7 +71,7 @@ const EXCLUDE_SITES = new Set(
     .filter(Boolean)
 );
 
-const MAX_CHANNELS = Number(process.env.MAX_CHANNELS || '500');
+const MAX_CHANNELS = Number(process.env.MAX_CHANNELS || '2000');
 
 if (M3U_URLS.length === 0) {
   console.error('ERROR: Secret M3U_URLS is empty or missing valid http(s) URLs.');
