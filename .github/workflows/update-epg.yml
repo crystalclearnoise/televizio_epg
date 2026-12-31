@@ -8,7 +8,7 @@ on:
       days:
         description: 'Days ahead to grab (1-7)'
         required: false
-        default: '3'
+        default: '2'
 
 permissions:
   contents: read
@@ -50,7 +50,7 @@ jobs:
           ALLOW_SK_EPG_FALLBACK: 'false'
           PREFERRED_SITES: ''
           EXCLUDE_SITES: ''
-          MAX_CHANNELS: '500'
+          MAX_CHANNELS: '2000'
         run: node scripts/match-channels.mjs ./epg/sites ./epg/custom.channels.xml
 
       - name: Grab EPG using iptv-org/epg
