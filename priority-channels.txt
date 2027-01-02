@@ -1,0 +1,71 @@
+# === Filmy & seriály ===
+hbo
+cinemax
+canal plus
+paramount
+filmbox
+amc
+axn
+film plus
+cs film
+epic drama
+sky cinema
+sky atlantic
+showtime
+starz
+syfy
+tcm
+tv 1000
+кинопремьера
+кинохит
+дом кино
+наше новое кино
+
+# === CZ / SK hlavní celoplošné ===
+ct 1
+ct 2
+ct 24
+ct sport
+ct d
+ct art
+nova
+prima
+barrandov
+tv seznam
+televize seznam
+jednotka
+dvojka
+rtvs
+stvr
+markiza
+doma
+dajto
+joj
+ta 3
+
+# === Dokumenty & věda ===
+national geographic
+nat geo
+discovery
+animal planet
+history
+viasat
+spektrum
+bbc earth
+tlc
+investigation discovery
+love nature
+travel channel
+science channel
+hgtv
+моя планета
+
+# === Dětské & hudba ===
+disney
+nickelodeon
+nick jr
+cartoon network
+minimax
+mtv
+ocko
+food network
