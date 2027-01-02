@@ -41,23 +41,22 @@ const M3U_URLS = (process.env.M3U_URLS || '')
 
 const SITES_DIR = process.argv[2] || './epg/sites';
 const OUT_FILE = process.argv[3] || './epg/custom.channels.xml';
+const PRIORITY_FILE = process.env.PRIORITY_FILE || './priority-channels.txt';
 
-// 1) Které stanice vůbec pustit (a v jakém pořadí je upřednostnit před limitem)
 const CHANNEL_LANGS = (process.env.CHANNEL_LANGS || 'cs,en,ru,sk')
   .split(',')
   .map(normalizeLang)
   .filter(Boolean);
 const CHANNEL_LANG_SET = new Set(CHANNEL_LANGS);
 
-// 2) V jakém jazyce a pořadí brát samotné EPG popisky
 const EPG_LANGS = (process.env.EPG_LANGS || 'cs,en,ru')
   .split(',')
   .map(normalizeLang)
   .filter(Boolean);
 const EPG_LANG_SET = new Set(EPG_LANGS);
 
-// Pokud dáš 'true', slovenské stanice bez cs/en/ru EPG nouzově vezmou 'sk' místo vyřazení
-const ALLOW_SK_EPG_FALLBACK = (process.env.ALLOW_SK_EPG_FALLBACK || 'false').toLowerCase() === 'true';
+const ALLOW_SK_EPG_FALLBACK =
+  (process.env.ALLOW_SK_EPG_FALLBACK || 'false').toLowerCase() === 'true';
 
 const PREFERRED_SITES = (process.env.PREFERRED_SITES || '')
   .split(',')
@@ -105,24 +104,70 @@ const normalizeName = (name = '') =>
     .replace(/[^a-z0-9\u0400-\u04ff]+/g, '')
     .trim();
 
+// Tokenizace pro bezpečné porovnávání značek na celá slova (latinka + azbuka)
+const tokenizeForPriority = (str = '') => {
+  const cleaned = str
+    .replace(/\+/g, ' plus ')
+    .replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/([a-z\u0400-\u04ff])([0-9])/g, '$1 $2')
+    .replace(/([0-9])([a-z\u0400-\u04ff])/g, '$1 $2')
+    .replace(/[^a-z0-9\u0400-\u04ff]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned ? ` ${cleaned} ` : '';
+};
+
+const loadPriorityTokens = (filePath) => {
+  if (!filePath || !fs.existsSync(filePath)) {
+    console.log(`Priority file "${filePath}" not found; skipping priority boost.`);
+    return [];
+  }
+  const rawLines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
+  const tokens = [];
+  const seen = new Set();
+  for (const raw of rawLines) {
+    const line = raw.replace(/#.*$/, '').trim();
+    if (!line) continue;
+    const tok = tokenizeForPriority(line);
+    if (tok && !seen.has(tok)) {
+      seen.add(tok);
+      tokens.push(tok);
+    }
+  }
+  console.log(`Loaded ${tokens.length} priority channel patterns from ${filePath}.`);
+  return tokens;
+};
+
+const priorityTokens = loadPriorityTokens(PRIORITY_FILE);
+
+const isPriorityChannel = (name, rawTvgId) => {
+  if (priorityTokens.length === 0) return false;
+  const paddedName = tokenizeForPriority(name);
+  const rawIdCore = (rawTvgId || '').split('@')[0].replace(/\.[a-z]{2}$/i, '');
+  const paddedId = tokenizeForPriority(rawIdCore);
+  return priorityTokens.some(
+    (tok) => (paddedName && paddedName.includes(tok)) || (paddedId && paddedId.includes(tok))
+  );
+};
+
 const detectLangFromM3u = (rawTvgLang, rawTvgId, name) => {
-  // 1. Explicitní tvg-language v M3U (může obsahovat více hodnot oddělených čárkou/středníkem)
   if (rawTvgLang) {
     const langs = rawTvgLang.split(/[;,/\s]+/).map(normalizeLang).filter(Boolean);
     const hit = CHANNEL_LANGS.find((l) => langs.includes(l));
     if (hit) return hit;
-    if (langs.length > 0) return langs[0]; // stanice má explicitně jiný jazyk -> později odfiltrovat
+    if (langs.length > 0) return langs[0];
   }
 
-  // 2. Kód země v tvg-id (např. CT1.cz, Markiza.sk@HD, BBC1.uk)
   const baseId = stripFeedSuffix(rawTvgId);
   const ccMatch = baseId.match(/\.([a-z]{2})$/);
   if (ccMatch) {
     if (COUNTRY_TO_LANG[ccMatch[1]]) return COUNTRY_TO_LANG[ccMatch[1]];
-    return `country:${ccMatch[1]}`; // jasně cizí země (např. .de, .fr, .es)
+    return `country:${ccMatch[1]}`;
   }
 
-  // 3. Azbuka v názvu stanice -> ru
   if (/[\u0400-\u04ff]/.test(name)) return 'ru';
 
   return '';
@@ -166,6 +211,7 @@ for (const url of M3U_URLS) {
       m3uLang: detectLangFromM3u(tvgLangMatch?.[1] || '', rawTvgId, resolvedName),
       name: resolvedName,
       normName: normalizeName(resolvedName),
+      isPriority: isPriorityChannel(resolvedName, rawTvgId),
     });
   }
 }
@@ -240,10 +286,9 @@ const rankChannelLang = (lang) => {
 
 const rankEpgCandidate = (e) => {
   const langIdx = EPG_LANGS.indexOf(e.lang);
-  const langScore = langIdx >= 0 ? langIdx : 500; // případný sk fallback až za cs/en/ru
+  const langScore = langIdx >= 0 ? langIdx : 500;
   const siteIdx = PREFERRED_SITES.indexOf(e.site.toLowerCase());
   const siteScore = siteIdx >= 0 ? siteIdx : 100;
-  // Priorita EPG textu (cs -> en -> ru) má přednost před webem
   return langScore * 1000 + siteScore;
 };
 
@@ -254,7 +299,6 @@ let skippedNonTargetStationLang = 0;
 let skippedNoAllowedEpgLang = 0;
 
 for (const ch of m3uChannels) {
-  // Pokud M3U jasně říká, že stanice není cs/en/ru/sk (např. .de, .fr, tvg-language="es"), rovnou přeskoč
   if (ch.m3uLang && !CHANNEL_LANG_SET.has(ch.m3uLang)) {
     skippedNonTargetStationLang++;
     continue;
@@ -270,7 +314,6 @@ for (const ch of m3uChannels) {
   }
   if (candidates.length === 0) continue;
 
-  // Určení jazyka stanice: z M3U, případně z kódů zemí / dostupných jazyků v channels.xml
   let stationLang = ch.m3uLang;
   if (!stationLang) {
     const candidateLangs = new Set(candidates.map((c) => c.lang).filter(Boolean));
@@ -282,7 +325,6 @@ for (const ch of m3uChannels) {
     continue;
   }
 
-  // Výběr EPG zdroje striktně v EPG_LANGS (cs -> en -> ru)
   let epgCandidates = candidates.filter((c) => EPG_LANG_SET.has(c.lang));
   if (epgCandidates.length === 0 && ALLOW_SK_EPG_FALLBACK && stationLang === 'sk') {
     epgCandidates = candidates.filter((c) => c.lang === 'sk');
@@ -297,8 +339,11 @@ for (const ch of m3uChannels) {
   if (usedSiteKeys.has(uniqueKey)) continue;
   usedSiteKeys.add(uniqueKey);
 
+  const isPriority = ch.isPriority || isPriorityChannel(best.name, best.xmltv_id);
+
   matched.push({
     order: ch.order,
+    isPriority,
     stationLang,
     stationRank: rankChannelLang(stationLang),
     site: best.site,
@@ -309,9 +354,18 @@ for (const ch of m3uChannels) {
   });
 }
 
-// 4. Seřadit podle jazyka stanice (cs -> en -> ru -> sk), zachovat pořadí v M3U, uříznout na limit
-matched.sort((a, b) => a.stationRank - b.stationRank || a.order - b.order);
+// 4. Řazení: prioritní značky (cs->en->ru->sk) -> ostatní (cs->en->ru->sk) -> pořadí v M3U
+matched.sort(
+  (a, b) =>
+    Number(b.isPriority) - Number(a.isPriority) ||
+    a.stationRank - b.stationRank ||
+    a.order - b.order
+);
+
 const selected = matched.slice(0, MAX_CHANNELS);
+
+const priorityTotalMatched = matched.filter((c) => c.isPriority).length;
+const prioritySelected = selected.filter((c) => c.isPriority).length;
 
 const stationLangStats = new Map();
 const epgLangStats = new Map();
@@ -327,15 +381,22 @@ console.log(
   `Matched ${matched.length} eligible channels (selected ${selected.length}, limit ${MAX_CHANNELS}).`
 );
 console.log(
+  `Priority channels: ${prioritySelected} selected (out of ${priorityTotalMatched} matched).`
+);
+console.log(
   `Skipped: ${skippedNonTargetStationLang} outside [${CHANNEL_LANGS.join(',')}], ${skippedNoAllowedEpgLang} without EPG in [${EPG_LANGS.join(',')}].`
 );
 console.log(
   'Station languages:',
-  Object.fromEntries([...stationLangStats.entries()].sort((a, b) => rankChannelLang(a[0]) - rankChannelLang(b[0])))
+  Object.fromEntries(
+    [...stationLangStats.entries()].sort((a, b) => rankChannelLang(a[0]) - rankChannelLang(b[0]))
+  )
 );
 console.log(
   'EPG text languages:',
-  Object.fromEntries([...epgLangStats.entries()].sort((a, b) => EPG_LANGS.indexOf(a[0]) - EPG_LANGS.indexOf(b[0])))
+  Object.fromEntries(
+    [...epgLangStats.entries()].sort((a, b) => EPG_LANGS.indexOf(a[0]) - EPG_LANGS.indexOf(b[0]))
+  )
 );
 console.log(
   'Sites selected:',
