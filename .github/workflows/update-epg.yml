@@ -45,20 +45,22 @@ jobs:
       - name: Match active M3U channels across all site XMLs
         env:
           M3U_URLS: ${{ secrets.M3U_URLS }}
+          PRIORITY_FILE: './priority-channels.txt'
           CHANNEL_LANGS: 'cs,en,ru,sk'
           EPG_LANGS: 'cs,en,ru'
           ALLOW_SK_EPG_FALLBACK: 'false'
-          PREFERRED_SITES: ''
-          EXCLUDE_SITES: ''
+          PREFERRED_SITES: 'm.tv.sms.cz,epg.iptvx.one,i.mjh.nz,freeview.co.uk,tvguide.com,tvtv.us'
+          EXCLUDE_SITES: 'tv.mail.ru,ctc.ru'
           MAX_CHANNELS: '2000'
         run: node scripts/match-channels.mjs ./epg/sites ./epg/custom.channels.xml
 
       - name: Grab EPG using iptv-org/epg
         working-directory: epg
         env:
-          DAYS: ${{ github.event.inputs.days || '3' }}
+          DAYS: ${{ github.event.inputs.days || '2' }}
         run: |
-          npm run grab --- --channels=custom.channels.xml --output=guide.xml --days="$DAYS" --maxConnections=4 --delay=500
+          echo "Grabbing EPG for $DAYS day(s)..."
+          npm run grab --- --channels=custom.channels.xml --output=guide.xml --days="$DAYS" --maxConnections=10 --delay=0 --timeout=15000
 
       - name: Verify non-empty EPG output
         run: |
@@ -75,6 +77,7 @@ jobs:
           mkdir -p public
           gzip -9 -c epg/guide.xml > public/guide.xml.gz
           cp epg/custom.channels.xml public/channels.xml
+          ls -lh public/guide.xml.gz
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
