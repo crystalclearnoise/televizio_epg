@@ -49,7 +49,7 @@ jobs:
           CHANNEL_LANGS: 'cs,en,ru,sk'
           EPG_LANGS: 'cs,en,ru'
           ALLOW_SK_EPG_FALLBACK: 'false'
-          PREFERRED_SITES: 'm.tv.sms.cz,epg.iptvx.one,i.mjh.nz,freeview.co.uk,tvguide.com,tvtv.us'
+          PREFERRED_SITES: 'm.tv.sms.cz,mujtvprogram.cz,horizon.tv,epg.iptvx.one,i.mjh.nz,freeview.co.uk,tvguide.com,tvtv.us'
           EXCLUDE_SITES: 'tv.mail.ru,ctc.ru'
           MAX_CHANNELS: '2000'
         run: node scripts/match-channels.mjs ./epg/sites ./epg/custom.channels.xml
@@ -58,6 +58,7 @@ jobs:
         working-directory: epg
         env:
           DAYS: ${{ github.event.inputs.days || '2' }}
+          NODE_OPTIONS: '--tls-cipher-list=DEFAULT@SECLEVEL=0'
         run: |
           echo "Grabbing EPG for $DAYS day(s)..."
           npm run grab --- --channels=custom.channels.xml --output=guide.xml --days="$DAYS" --maxConnections=10 --delay=0 --timeout=15000
